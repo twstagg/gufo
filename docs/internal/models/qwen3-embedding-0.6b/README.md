@@ -27,20 +27,27 @@ checkpoint: last-token pooling with L2 normalisation.
 probe work without a GPU.
 
 The runner takes the whole request in one call. It joins each input's text
-parts, applies the `Instruct`/`Query` template for queries when the request
-selects `prompt_name: query`, encodes to 8,192 tokens, reads the last-token
-hidden state and returns the L2-normalized vector. The HIP forward follows
-the reranker backbone and is not in this draft.
+parts verbatim (the service already prefixes the `query` prompt), encodes
+without specials, appends the post-processor EOS `<|endoftext|>` (151643)
+for last-token pooling, enforces the 8,192-token window including that token,
+reads the last-token hidden state and returns the L2-normalized vector. The
+HIP forward reuses the reranker backbone kernels with bare tensor names
+(`embed_tokens.weight`, `layers.*`, `norm.weight`) matching the embedding
+checkpoint.
 
 ## Numerical contract
 
-Pending: last-token hidden state against the sentence-transformers float32
-reference, cosine agreement and top-1 retrieval on the golden sets. The byte
-gate and tolerance policy will follow `qwen3-reranker` once the forward
-lands.
+Last-token hidden state with L2 normalisation against the
+sentence-transformers float32 reference: per-vector cosine at or above
+0.9999, token ids exact including the appended pooling EOS. See
+[QUALITY.md](QUALITY.md) for the four measured vectors and the golden gate,
+and [BENCHMARKS.md](BENCHMARKS.md) for the served timings.
 
 ## Tests
 
 | Target | What it checks |
 | --- | --- |
 | `qwen3_embedding_probe_test` | Probe and resolve on synthetic model directories (CPU, CTest `qwen3_embedding.probe`) |
+| `qwen3_embedding_embedding_golden_test [--model DIR]` | GPU: tokenizer ids exact and engine vectors at or above 0.9999 cosine on the four golden probes; CTest `qwen3_embedding.embedding_golden` (label `qwen3-embedding-gpu`) runs with the model directory in `GUFO_QWEN3_EMBEDDING_MODEL`, and skips without one |
+| `qwen_tokenizer_test` | Shared Qwen tokenizer, including Sequence-wrapped ByteLevel decoder and post-processor (CPU, CTest `qwen_tokenizer_test`) |
+| `embedding_selection_test` | Both embedding probes claim only their own directory and selection picks the right provider (CPU, CTest `embedding.selection`) |

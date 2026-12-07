@@ -71,6 +71,13 @@
         "testing"
       ],
       "role": "test"
+    },
+    "qwen3_embedding_embedding_golden_test": {
+      "requires": [
+        "hip",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "production_paths": {
@@ -105,5 +112,6 @@
   "test_labels": [
     "qwen3-embedding"
   ],
+  "fixtures": "tests/fixtures/qwen3_embedding/",
   "functional": "functional/"
 }

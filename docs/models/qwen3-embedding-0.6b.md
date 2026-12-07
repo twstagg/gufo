@@ -44,4 +44,6 @@ OpenAI embeddings clients work once they send strings and the right model ID. A 
 
 ## Performance
 
-Pending GPU measurement on Strix Halo against the sentence-transformers reference; see the [benchmarks](../internal/models/qwen3-embedding-0.6b/BENCHMARKS.md) and the [quality report](../internal/models/qwen3-embedding-0.6b/QUALITY.md).
+Measured December 7, 2026 on Strix Halo against the sentence-transformers
+float32 reference: four probes agree at 0.99998 or better, and five served
+workloads run 4,390 to 20,100 tok/s. See the [benchmarks](../internal/models/qwen3-embedding-0.6b/BENCHMARKS.md) and the [quality report](../internal/models/qwen3-embedding-0.6b/QUALITY.md).

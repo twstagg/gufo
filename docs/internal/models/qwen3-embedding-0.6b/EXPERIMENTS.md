@@ -1,6 +1,6 @@
 # Qwen3-Embedding-0.6B experiments
 
-Decisions behind the draft definition.
+Decisions behind the definition and forward.
 
 ## Taken
 
@@ -18,10 +18,11 @@ Decisions behind the draft definition.
   stores `query` as `Instruct: ...\nQuery:` with cosine similarity and
   `document` as empty; the README builds queries with
   `Instruct: {task}\nQuery:{query}` and documents raw.
+- **HIP forward on the reranker backbone.** Same 28-layer GEMM and attention
+  path with a last-token pooling head and host-side L2 normalisation. Bare
+  tensor names match the embedding checkpoint, and the runner appends the
+  post-processor EOS for the pooled position.
 
 ## Not taken
 
 - **Mean pooling.** The pooling config rules it out.
-- **HIP forward in this draft.** Probe, resolve, manifest, lock and docs land
-  first; kernels, runner, goldens and gates follow after maintainer direction
-  on official against community placement.
