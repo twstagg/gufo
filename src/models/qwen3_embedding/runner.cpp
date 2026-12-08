@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <exception>
 #include <fstream>
+#include <gufo/ext/families/qwen/control_tokens/control_tokens.hpp>
 #include <gufo/ext/families/qwen/text/tokenizer.hpp>
 #include <mutex>
 #include <sstream>
@@ -81,10 +82,11 @@ public:
     // append it, reserving one slot so truncate keeps head + EOS like the
     // reference truncation. Never use GetEosTokenId here: it prefers
     // <|im_end|> (151645), which is the wrong pooling position.
-    const auto eos_opt = tokenizer_->FindSpecialToken("<|endoftext|>");
+    const std::string kEosName(gufo::tokenization::kEndOfText);
+    const auto eos_opt = tokenizer_->FindSpecialToken(kEosName);
     if (!eos_opt) {
       if (error != nullptr)
-        *error = "tokenizer.json is missing <|endoftext|>";
+        *error = "tokenizer.json is missing " + kEosName;
       return EmbeddingStatus::kFailed;
     }
     const std::uint32_t eos = *eos_opt;
