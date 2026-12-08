@@ -1,9 +1,12 @@
 # Qwen3-Embedding-0.6B benchmarks
 
 Measured December 7, 2026 on Strix Halo `gfx1151`, engine
-`21f781414b0406e56ef38f0c828e3b4a0c97afa1` (pre-restructure commit;
-restructured into this branch with byte-identical `engine.cpp`, `runner.cpp`
-and tokenizer acceptance for this checkpoint).
+`1e19281d2880cf36ab9304b5ef3981b87cbf266e` (this branch tip, reachable via
+`git log`; the served run used pre-restructure local commit
+`21f781414b0406e56ef38f0c828e3b4a0c97afa1`, which is not in this branch's
+history. `engine.cpp` and `runner.cpp` are byte-identical between the two;
+tokenizer acceptance was tightened in this branch to require every Sequence
+stage to be inert).
 Qwen3-Embedding-0.6B (model.safetensors sha256
 `0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd`,
 1191586416 bytes, revision `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3`) served

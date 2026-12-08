@@ -8,7 +8,8 @@ single-file BF16 `model.safetensors` with its tokenizer and
 sentence-transformers files (`models.lock.json`). The probe claims a directory
 whose `config.json` names `Qwen3ForCausalLM`, that holds `model.safetensors`,
 and whose `1_Pooling/config.json`, `config_sentence_transformers.json`,
-README or directory name marks it as the embedding model; a plain Qwen3
+`modules.json` pooling entry, README marker, or embedding architecture marks
+it as the embedding model; the directory name alone never marks it. A plain Qwen3
 language model and the matching reranker template are not claimed. Resolve
 then refuses any shape other than 28 layers, hidden 1,024, 16 query and 8 KV
 heads of 128, intermediate 3,072 and tied embeddings.

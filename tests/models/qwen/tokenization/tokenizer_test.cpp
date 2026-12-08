@@ -604,8 +604,9 @@ void TestTokenizerJsonRejectsUnsupported() {
 
 // Qwen3-Embedding-0.6B wraps the byte-level post-processor in a Sequence
 // ([ByteLevel, TemplateProcessing]) while its decoder stays a direct
-// ByteLevel. The engine ignores the template, so both forms are the same
-// pipeline and both must load with identical encodings.
+// ByteLevel. Unpatched code rejected this pipeline with an explicit error;
+// the change widens acceptance to inert Sequence forms and hardens
+// rejections of non-inert stages. Both forms encode identically.
 void TestTokenizerJsonSequenceByteLevel() {
   using gufo::tokenization::QwenTokenizer;
   const auto with_object = [](std::string json, std::string_view key,

@@ -383,9 +383,13 @@ bool IsPlainByteLevel(const json::Value& value) {
 // without BOS/EOS and decodes with byte-level unescape), so only a
 // TemplateProcessing that merely appends the pooling EOS the runner already
 // appends by hand is inert: single [A, <|endoftext|>], pair
-// [A, B, <|endoftext|>]. Every other stage must be a plain ByteLevel;
-// [ByteLevel, Metaspace] or [ByteLevel, TemplateProcessing-with-BOS] would
-// otherwise load while the engine silently ignored the second stage.
+// [A, B, <|endoftext|>]. Unpatched code rejected Sequence-wrapped pipelines
+// with an explicit "not byte level" error and never produced wrong ids; this
+// change widens which pipelines are accepted to the inert Sequence forms and
+// hardens which rejections occur: every other stage must be a plain
+// ByteLevel, so [ByteLevel, Metaspace] or [ByteLevel,
+// TemplateProcessing-with-BOS] stay rejected instead of loading while the
+// engine ignores the second stage.
 bool IsSequenceId(const json::Value& entry, std::string_view want) {
   if (!entry.is_object() || entry.size() != 1) {
     return false;
