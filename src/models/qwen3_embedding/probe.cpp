@@ -23,7 +23,22 @@ bool Slurp(const fs::path& p, std::string* out, std::size_t limit = 1 << 20) {
   return out->size() <= limit;
 }
 
-bool LooksLikeEmbedding(const fs::path& root) {
+bool HasEmbeddingArchitecture(const json::Value* arch) {
+  if (arch == nullptr || !arch->is_array())
+    return false;
+  for (const auto& a : arch->items()) {
+    if (!a.is_string())
+      continue;
+    std::string lower;
+    for (char c : a.str())
+      lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lower.find("embedding") != std::string::npos)
+      return true;
+  }
+  return false;
+}
+
+bool LooksLikeEmbedding(const fs::path& root, const json::Value* arch) {
   std::string t;
   // The sentence-transformers pooling config is the strongest marker: the
   // official checkpoint sets pooling_mode_lasttoken true and every other
@@ -37,11 +52,17 @@ bool LooksLikeEmbedding(const fs::path& root) {
   if (Slurp(root / "README.md", &t) &&
       t.find("# Qwen3-Embedding") != std::string::npos)
     return true;
-  const std::string name = root.filename().string();
-  std::string lower;
-  for (char c : name)
-    lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return lower.find("qwen3-embedding") != std::string::npos;
+  // Sentence-transformers layout marker: the official checkpoint ships
+  // modules.json naming its pooling stage.
+  if (Slurp(root / "modules.json", &t) &&
+      t.find("Pooling") != std::string::npos)
+    return true;
+  // An explicit embedding architecture marker counts as structural evidence.
+  // The directory name never does: a plain Qwen3 language model renamed to
+  // look like an embedding checkpoint must not be claimed.
+  if (HasEmbeddingArchitecture(arch))
+    return true;
+  return false;
 }
 
 bool LooksLikeReranker(const fs::path& root) {
@@ -68,7 +89,9 @@ bool ProbeQwen3Embedding(std::string_view model_root) {
       for (const auto& a : arch->items())
         is_qwen3 = is_qwen3 || (a.is_string() && a.str() == "Qwen3ForCausalLM");
     }
-    if (!is_qwen3)
+    // An explicit embedding architecture also satisfies the backbone check;
+    // the embedding markers below still decide the claim.
+    if (!is_qwen3 && !HasEmbeddingArchitecture(arch))
       return false;
     if (!fs::exists(root / "model.safetensors"))
       return false;
@@ -76,7 +99,7 @@ bool ProbeQwen3Embedding(std::string_view model_root) {
     // claim an embedding directory and vice versa.
     if (LooksLikeReranker(root))
       return false;
-    return LooksLikeEmbedding(root);
+    return LooksLikeEmbedding(root, arch);
   } catch (const std::exception&) {
     return false;
   }

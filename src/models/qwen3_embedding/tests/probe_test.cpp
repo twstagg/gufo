@@ -69,6 +69,13 @@ int main() {
              Make(base, "plain-qwen3", kConfig, true, false).string()),
          "a plain Qwen3 language model (no pooling markers) is not claimed");
   Expect(!ProbeQwen3Embedding(
+             Make(base, "qwen3-embedding-0.6b", kConfig, true, false).string()),
+         "a name-only qwen3-embedding directory is not claimed");
+  Expect(!ProbeQwen3Embedding(
+             Make(base, "Qwen3-Embedding-0.6B", kConfig, true, false).string()),
+         "a name-only Qwen3-Embedding directory is not claimed whatever case "
+         "the name uses");
+  Expect(!ProbeQwen3Embedding(
              Make(base, "no-weights", kConfig, false, true).string()),
          "missing model.safetensors is not claimed");
   std::string other = kConfig;
