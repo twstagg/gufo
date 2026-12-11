@@ -10,9 +10,22 @@ Gufo serves it through `gufo serve rerank`.
 gufo model install qwen3-reranker-0.6b
 ```
 
-Only the official BF16 safetensors checkpoint (`Qwen/Qwen3-Reranker-0.6B`) is
-supported, not GGUF or quantized files. The weights are used as shipped; none
-is rounded or converted.
+The default is the official BF16 safetensors checkpoint
+(`Qwen/Qwen3-Reranker-0.6B`); the weights are used as shipped, none rounded
+or converted. The pinned Q8_0 GGUF is published by ggml-org, not Qwen
+(`ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`, revision `a02f48bb`, file `qwen3-reranker-0.6b-q8_0.gguf`) is also served:
+
+```sh
+gufo model install qwen3-reranker-0.6b --component weights-q8
+```
+
+The engine detects the format by file: with `model.safetensors` present it
+serves BF16 exactly as before, otherwise it serves the GGUF. The Q8 weights
+stay packed in device memory and are decoded in-kernel, block by block, into
+the GEMM staging tile; nothing is expanded to BF16. RMSNorm weights are
+converted from the GGUF's F32 to BF16 once at load. Q8 scores are close to,
+but not at, BF16 parity: see the [quality report](../internal/models/qwen3-reranker-0.6b/QUALITY.md#q8-quantized-weights)
+for the measured gate.
 
 ## Run
 

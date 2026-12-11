@@ -61,7 +61,9 @@ bool ProbeQwen3Reranker(std::string_view model_root) {
     }
     if (!is_qwen3)
       return false;
-    if (!fs::exists(root / "model.safetensors"))
+    // Either the official BF16 weights or the pinned Q8_0 GGUF serves.
+    if (!fs::exists(root / "model.safetensors") &&
+        !fs::exists(root / kQ8GgufFile))
       return false;
     return LooksLikeReranker(root);
   } catch (const std::exception&) {
@@ -76,11 +78,15 @@ bool ResolveQwen3Reranker(std::string_view model_root, std::string* error) {
       *error = m;
     return false;
   };
-  for (const char* f : {"config.json", "model.safetensors", "tokenizer.json"}) {
+  for (const char* f : {"config.json", "tokenizer.json"}) {
     if (!fs::exists(root / f))
       return fail(std::string("missing ") + f + " in " +
                   std::string(model_root));
   }
+  if (!fs::exists(root / "model.safetensors") &&
+      !fs::exists(root / kQ8GgufFile))
+    return fail("missing model.safetensors or " + std::string(kQ8GgufFile) +
+                " in " + std::string(model_root));
   ModelConfig cfg;
   std::string err;
   if (!ReadModelConfig(std::string(model_root), &cfg, &err))

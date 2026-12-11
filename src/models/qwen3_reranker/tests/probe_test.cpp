@@ -7,6 +7,8 @@
 #include <fstream>
 #include <string>
 
+#include "src/models/qwen3_reranker/config.hpp"
+
 using namespace gufo::models::qwen3_reranker;
 
 namespace fs = std::filesystem;
@@ -81,6 +83,12 @@ int main() {
   const auto nt = Make(base, "no-tokenizer", kConfig, true, tmpl, false);
   Expect(!ResolveQwen3Reranker(nt.string(), &err),
          "resolve reports a missing tokenizer.json");
+  const auto gg = Make(base, "q8-gguf", kConfig, false, tmpl);
+  Write(gg / kQ8GgufFile, "x");
+  Expect(ProbeQwen3Reranker(gg.string()),
+         "a directory with the Q8 GGUF instead of model.safetensors is "
+         "claimed");
+  Expect(ResolveQwen3Reranker(gg.string(), &err), "Q8 GGUF artifacts resolve");
 
   fs::remove_all(base);
   std::printf("RESULT probe_test %s\n", failures ? "FAIL" : "PASS");

@@ -46,6 +46,16 @@ gufo_extension_target(
   LINK_LIBRARIES gufo_qwen3_reranker gufo_test_source_path
 )
 
+# Host-only test for the Q8_0-packed weight path (no GPU, no model files):
+# the packed-format helpers and the host quantizer against gufo's CPU
+# dequant oracle. Links the model host tier (like the probe test), which
+# carries gufo_core for the oracle implementation.
+gufo_extension_target(
+  NAME qwen3_reranker_q8_test
+  SOURCES tests/q8_test.cpp
+  LINK_LIBRARIES gufo_qwen3_reranker
+)
+
 # GPU test of the accuracy and exactness guarantees (CTest with the model in
 # GUFO_QWEN3_RERANKER_MODEL), and the margin dumper behind the byte gate and the
 # timings.
@@ -77,6 +87,10 @@ if(TARGET qwen3_reranker_prompt_test)
   add_test(NAME qwen3_reranker.prompt COMMAND qwen3_reranker_prompt_test)
   set_tests_properties(qwen3_reranker.prompt PROPERTIES
     LABELS "qwen3-reranker;qwen3-reranker-gpu")
+endif()
+if(TARGET qwen3_reranker_q8_test)
+  add_test(NAME qwen3_reranker.q8 COMMAND qwen3_reranker_q8_test)
+  set_tests_properties(qwen3_reranker.q8 PROPERTIES LABELS "qwen3-reranker")
 endif()
 if(TARGET qwen3_reranker_engine_test)
   add_test(NAME qwen3_reranker.engine COMMAND qwen3_reranker_engine_test --full)

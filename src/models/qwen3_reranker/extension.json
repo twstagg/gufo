@@ -51,6 +51,19 @@
             "chat_template.jinja",
             "generation_config.json"
           ]
+        },
+        {
+          "role": "weights-q8",
+          "option": "--model",
+          "install": "optional",
+          "entry": "qwen3-reranker-0.6b-q8_0.gguf",
+          "source": {
+            "hf": "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
+            "revision": "a02f48bb4f057028298c21fa033da2b30d7742d5"
+          },
+          "include": [
+            "qwen3-reranker-0.6b-q8_0.gguf"
+          ]
         }
       ]
     }
@@ -89,6 +102,12 @@
         "testing"
       ],
       "role": "test"
+    },
+    "qwen3_reranker_q8_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "production_paths": {
@@ -122,6 +141,12 @@
     {
       "target": "qwen3_reranker_prompt_test",
       "ctest": "qwen3_reranker\\.prompt",
+      "check_pr": true,
+      "windows_build": true
+    },
+    {
+      "target": "qwen3_reranker_q8_test",
+      "ctest": "qwen3_reranker\\.q8",
       "check_pr": true,
       "windows_build": true
     }
