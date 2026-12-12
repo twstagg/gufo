@@ -261,6 +261,26 @@ public:
       std::span<const ChatTool> tools, const ChatTemplateOptions& options = {},
       std::string* error_msg = nullptr);
 
+  /// Fill-in-middle prompt: `<|fim_prefix|>` + prefix + `<|fim_suffix|>` +
+  /// suffix + `<|fim_middle|>`. Prefix and suffix are prompt constraints,
+  /// not already-generated context, so both reach rendering together;
+  /// callers must not concatenate them beforehand. Content spans keep a
+  /// client-spelled control token as text, as in chat rendering (#383).
+  [[nodiscard]] static std::optional<std::string> RenderInfill(
+      std::string_view prefix, std::string_view suffix,
+      std::size_t max_output_bytes = 1024ULL * 1024ULL,
+      std::string* error_msg = nullptr);
+
+  /// Renders an infill prompt and tokenizes it: prefix and suffix as text,
+  /// FIM markers as framing so they encode atomically where the checkpoint
+  /// declares them. Returns nullopt when rendering fails; a missing FIM
+  /// token is reported by the runner, which owns the tokenizer.
+  [[nodiscard]] static std::optional<std::vector<TokenId>>
+  RenderAndTokenizeInfill(const QwenTokenizer& tokenizer,
+                          std::string_view prefix, std::string_view suffix,
+                          std::size_t max_output_bytes = 1024ULL * 1024ULL,
+                          std::string* error_msg = nullptr);
+
   /// The rendered prompt's bytes from `begin` to `end` as tokens: message
   /// content is read as text and everything else as framing (#383), so a
   /// control token a client spelled stays the characters it wrote. `begin` must

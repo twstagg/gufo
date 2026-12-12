@@ -177,6 +177,54 @@ TextPreparedPrompt PrepareQwenPrompt(
           cache_prefix, shared_prefix};
 }
 
+// Fill-in-middle uses the checkpoint's own control tokens, which must encode
+// atomically. Where the checkpoint does not declare them, refuse instead of
+// inventing token ids.
+void RequireQwenFimTokens(const tokenization::QwenTokenizer& tokenizer) {
+  if (!tokenizer.FindSpecialToken(tokenization::kFimPrefix) ||
+      !tokenizer.FindSpecialToken(tokenization::kFimSuffix) ||
+      !tokenizer.FindSpecialToken(tokenization::kFimMiddle)) {
+    throw std::invalid_argument(
+        "model does not support fill-in-middle: checkpoint declares no "
+        "'<|fim_prefix|>', '<|fim_suffix|>', '<|fim_middle|>' special tokens");
+  }
+}
+
+std::optional<std::string> RenderQwenInfill(std::string_view prefix,
+                                            std::string_view suffix,
+                                            std::uint32_t max_context) {
+  std::string error;
+  auto rendered = tokenization::QwenChatTemplate::RenderInfill(
+      prefix, suffix, tokenization::RenderedPromptBoundBytes(max_context),
+      &error);
+  if (!rendered)
+    throw std::invalid_argument(error);
+  return rendered;
+}
+
+std::optional<std::vector<TextRunnerToken>> RenderAndTokenizeQwenInfill(
+    std::string_view prefix, std::string_view suffix,
+    const tokenization::QwenTokenizer& tokenizer, std::uint32_t max_context) {
+  RequireQwenFimTokens(tokenizer);
+  std::string error;
+  auto tokens = tokenization::QwenChatTemplate::RenderAndTokenizeInfill(
+      tokenizer, prefix, suffix,
+      tokenization::RenderedPromptBoundBytes(max_context), &error);
+  if (!tokens)
+    throw std::invalid_argument(error);
+  return tokens;
+}
+
+TextPreparedPrompt PrepareQwenInfillPrompt(
+    std::string_view prefix, std::string_view suffix,
+    const tokenization::QwenTokenizer& tokenizer, std::uint32_t max_context) {
+  auto tokens =
+      RenderAndTokenizeQwenInfill(prefix, suffix, tokenizer, max_context);
+  if (!tokens)
+    return {std::vector<TextRunnerToken>{}, {}, 0, 0};
+  return {std::move(*tokens), {}, 0, 0};
+}
+
 std::shared_ptr<const models::qwen::vision::Prompt> QwenPrompt(
     const std::shared_ptr<const TextPromptContext>& context) {
   if (!context)
@@ -954,6 +1002,24 @@ public:
   [[nodiscard]] std::optional<std::string> RenderPrompt(
       const ChatRequest& request) const override {
     return RenderQwenPrompt(request, max_context_);
+  }
+
+  [[nodiscard]] std::optional<std::vector<TextRunnerToken>>
+  RenderAndTokenizeInfill(std::string_view prefix,
+                          std::string_view suffix) const override {
+    return RenderAndTokenizeQwenInfill(prefix, suffix, model_->GetTokenizer(),
+                                       max_context_);
+  }
+
+  [[nodiscard]] std::optional<TextPreparedPrompt> PrepareInfillPrompt(
+      std::string_view prefix, std::string_view suffix) const override {
+    return PrepareQwenInfillPrompt(prefix, suffix, model_->GetTokenizer(),
+                                   max_context_);
+  }
+
+  [[nodiscard]] std::optional<std::string> RenderInfillPrompt(
+      std::string_view prefix, std::string_view suffix) const override {
+    return RenderQwenInfill(prefix, suffix, max_context_);
   }
 
   void SetPromptContext(

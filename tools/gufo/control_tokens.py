@@ -24,6 +24,15 @@ kVisionPad = "<|vision_pad|>"
 kImagePad = "<|image_pad|>"
 kVideoPad = "<|video_pad|>"
 
+# Fill-in-middle framing for Qwen coder checkpoints, mirrored from the C++
+# catalogue. Only checkpoints that declare these tokens support infill.
+kFimPrefix = "<|fim_prefix|>"
+kFimSuffix = "<|fim_suffix|>"
+kFimMiddle = "<|fim_middle|>"
+kFimPad = "<|fim_pad|>"
+kRepoName = "<|repo_name|>"
+kFileSep = "<|file_sep|>"
+
 # MiniMax H3 audio/video additions on top of the shared vocabulary, used by the
 # H3 source-manifest and quality checks. They are not declared in the C++ header
 # because no C++ translation unit consumes them.

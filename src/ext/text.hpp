@@ -749,6 +749,31 @@ public:
       const ChatRequest&) const {
     return std::nullopt;
   }
+  /// Fill-in-middle prompt from its two constraints. The pair reaches
+  /// rendering together; callers must not concatenate prefix and suffix
+  /// beforehand, or the model reads the suffix as already-generated context
+  /// rather than as a constraint. The default reports unsupported, so a
+  /// runner without an infill branch refuses with a clear reason instead of
+  /// inventing token ids.
+  [[nodiscard]] virtual std::optional<std::vector<TextRunnerToken>>
+  RenderAndTokenizeInfill(std::string_view, std::string_view) const {
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual std::optional<TextPreparedPrompt> PrepareInfillPrompt(
+      std::string_view, std::string_view) const {
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual std::optional<std::size_t> CountInfillPromptTokens(
+      std::string_view prefix, std::string_view suffix) const {
+    const auto prompt = PrepareInfillPrompt(prefix, suffix);
+    if (!prompt)
+      return std::nullopt;
+    return prompt->tokens.size();
+  }
+  [[nodiscard]] virtual std::optional<std::string> RenderInfillPrompt(
+      std::string_view, std::string_view) const {
+    return std::nullopt;
+  }
   virtual void SetPromptContext(
       TextRunnerState&,
       std::shared_ptr<const TextPromptContext> context) const {

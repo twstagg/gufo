@@ -1256,4 +1256,56 @@ std::optional<std::vector<TokenId>> QwenChatTemplate::RenderAndTokenize(
                         content_spans, tok_opts, options.dialect);
 }
 
+std::optional<std::string> QwenChatTemplate::RenderInfill(
+    std::string_view prefix, std::string_view suffix,
+    std::size_t max_output_bytes, std::string* error_msg) {
+  const auto fail = [&](std::string message) {
+    if (error_msg != nullptr)
+      *error_msg = std::move(message);
+    return std::nullopt;
+  };
+  const std::size_t estimated = kFimPrefix.size() + prefix.size() +
+                                kFimSuffix.size() + suffix.size() +
+                                kFimMiddle.size();
+  if (estimated > max_output_bytes) {
+    return fail("infill prompt exceeded max output bytes (" +
+                std::to_string(estimated) + " > " +
+                std::to_string(max_output_bytes) + ")");
+  }
+  std::string output;
+  output.reserve(estimated);
+  output.append(kFimPrefix);
+  output.append(prefix);
+  output.append(kFimSuffix);
+  output.append(suffix);
+  output.append(kFimMiddle);
+  return output;
+}
+
+std::optional<std::vector<TokenId>> QwenChatTemplate::RenderAndTokenizeInfill(
+    const QwenTokenizer& tokenizer, std::string_view prefix,
+    std::string_view suffix, std::size_t max_output_bytes,
+    std::string* error_msg) {
+  const auto rendered =
+      RenderInfill(prefix, suffix, max_output_bytes, error_msg);
+  if (!rendered.has_value())
+    return std::nullopt;
+  // Prefix and suffix are constraints, not framing: a client-spelled FIM
+  // marker inside them stays text, while the three markers encode
+  // atomically where the checkpoint declares them.
+  std::vector<ContentSpan> content_spans;
+  std::size_t cursor = kFimPrefix.size();
+  if (!prefix.empty())
+    content_spans.push_back({cursor, prefix.size()});
+  cursor += prefix.size() + kFimSuffix.size();
+  if (!suffix.empty())
+    content_spans.push_back({cursor, suffix.size()});
+  TokenizerOptions tok_opts;
+  tok_opts.add_bos = false;
+  tok_opts.add_eos = false;
+  tok_opts.parse_special_tokens = true;
+  return EncodeRendered(tokenizer, *rendered, 0, rendered->size(),
+                        content_spans, tok_opts, QwenChatDialect::kQwen38);
+}
+
 }  // namespace gufo::tokenization

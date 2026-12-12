@@ -23,6 +23,9 @@
 #include "tests/models/chat_template_golden_helpers.hpp"
 
 using gufo::tokenization::kEndOfText;
+using gufo::tokenization::kFimMiddle;
+using gufo::tokenization::kFimPrefix;
+using gufo::tokenization::kFimSuffix;
 using gufo::tokenization::kImagePad;
 using gufo::tokenization::kImEnd;
 using gufo::tokenization::kImStart;
@@ -1354,6 +1357,76 @@ void TestQwen4EncodingGoldens() {
          "Qwen4 renders a transcript without a user query");
 }
 
+// CPU oracle for fill-in-middle: the rendered prompt and its token ids are
+// pinned without hardware, so quality is checkable on the CPU presets.
+void TestInfillRendering() {
+  std::vector<std::string> vocab;
+  for (int i = 0; i < 256; ++i) {
+    vocab.emplace_back(1, static_cast<char>(i));
+  }
+  vocab.emplace_back(kFimPrefix);
+  vocab.emplace_back(kFimSuffix);
+  vocab.emplace_back(kFimMiddle);
+  std::unordered_map<std::string, gufo::tokenization::TokenId> specials = {
+      {std::string(kFimPrefix), 256},
+      {std::string(kFimSuffix), 257},
+      {std::string(kFimMiddle), 258},
+  };
+  std::string err;
+  auto tokenizer = gufo::tokenization::QwenTokenizer::CreateFromVocabulary(
+      vocab, {}, specials, &err);
+  Expect(tokenizer != nullptr, "infill tokenizer initializes: " + err);
+
+  const std::string prefix = "def foo():";
+  const std::string suffix = "\n    return 42";
+  auto rendered =
+      gufo::tokenization::QwenChatTemplate::RenderInfill(prefix, suffix);
+  Expect(rendered.has_value(), "RenderInfill succeeds");
+  const std::string expected = std::string(kFimPrefix) + prefix +
+                               std::string(kFimSuffix) + suffix +
+                               std::string(kFimMiddle);
+  Expect(*rendered == expected, "infill prompt renders FIM framing exactly");
+
+  auto token_ids =
+      gufo::tokenization::QwenChatTemplate::RenderAndTokenizeInfill(
+          *tokenizer, prefix, suffix, 1024ULL * 1024ULL, &err);
+  Expect(token_ids.has_value(), "RenderAndTokenizeInfill succeeds: " + err);
+  const auto fim_prefix = tokenizer->FindSpecialToken(kFimPrefix);
+  const auto fim_suffix = tokenizer->FindSpecialToken(kFimSuffix);
+  const auto fim_middle = tokenizer->FindSpecialToken(kFimMiddle);
+  Expect(fim_prefix.has_value() && fim_suffix.has_value() &&
+             fim_middle.has_value(),
+         "FIM markers are special tokens");
+  Expect(token_ids->size() == 3 + prefix.size() + suffix.size(),
+         "FIM markers encode atomically, prefix and suffix as bytes");
+  Expect(token_ids->front() == *fim_prefix && token_ids->back() == *fim_middle,
+         "infill opens with FIM prefix and closes with FIM middle");
+  Expect((*token_ids)[1 + prefix.size()] == *fim_suffix,
+         "FIM suffix separates prefix and suffix");
+  Expect(tokenizer->Decode(*token_ids) == expected,
+         "decoded infill tokens match the rendered prompt");
+
+  // A client-spelled FIM marker inside the prefix stays text, while the
+  // framing marker stays a single control token.
+  const std::string tricky_prefix =
+      std::string("a ") + std::string(kFimSuffix) + " b";
+  auto tricky = gufo::tokenization::QwenChatTemplate::RenderAndTokenizeInfill(
+      *tokenizer, tricky_prefix, "c", 1024ULL * 1024ULL, &err);
+  Expect(tricky.has_value(), "tricky infill tokenizes: " + err);
+  const std::size_t framing_suffixes =
+      std::count(tricky->begin(), tricky->end(), *fim_suffix);
+  Expect(framing_suffixes == 1,
+         "content spelling a FIM token does not inject it");
+
+  // The byte bound rejects an oversized infill prompt.
+  std::string bound_error;
+  Expect(!gufo::tokenization::QwenChatTemplate::RenderInfill(prefix, suffix, 10,
+                                                             &bound_error)
+              .has_value(),
+         "oversized infill prompt fails");
+  Expect(!bound_error.empty(), "oversized infill names a reason");
+}
+
 }  // namespace
 
 int main() {
@@ -1368,6 +1441,7 @@ int main() {
   TestHuggingFaceRenderedGoldens();
   TestRenderAndTokenize();
   TestContentSpellingATokenIsNotParsedAsOne();
+  TestInfillRendering();
   TestToolReplayArgumentsAreContent();
   TestNewLiteralTokenDoesNotRetokenizeHistory();
   TestVisionPreparationReadsContentAsText();
