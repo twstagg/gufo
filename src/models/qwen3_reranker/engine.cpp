@@ -114,6 +114,11 @@ struct Engine::Impl {
   // stay empty in that mode; nothing is ever expanded to bf16.
   enum class WeightFormat { kBf16, kQ8 };
   WeightFormat wfmt_{WeightFormat::kBf16};
+  // Startup log label, derived from the validated file types rather than a
+  // literal: the GGUF load records the lowercase GGML type it actually
+  // checked, so widening the accepted set cannot leave the line claiming
+  // q8_0.
+  std::string loaded_format_{"bf16"};
   bool embed_q8_{false};
   // Packed row widths in bytes for K = hidden / QWidth / intermediate.
   std::size_t rb_h_{0}, rb_qw_{0}, rb_i_{0};
@@ -243,8 +248,8 @@ void Engine::Impl::LoadWeights(const std::string& dir) {
   if (std::filesystem::exists(st_path)) {
     LoadSafetensors(st_path);
     std::fprintf(stderr,
-                 "qwen3-reranker-0.6b weights=bf16 path=%s device_bytes=%zu\n",
-                 st_path.c_str(), device_bytes);
+                 "qwen3-reranker-0.6b weights=%s path=%s device_bytes=%zu\n",
+                 loaded_format_.c_str(), st_path.c_str(), device_bytes);
     return;
   }
   // No safetensors: the single .gguf file serves (any name, as the probe
@@ -262,8 +267,8 @@ void Engine::Impl::LoadWeights(const std::string& dir) {
   }
   LoadGguf(gguf_path);
   std::fprintf(stderr,
-               "qwen3-reranker-0.6b weights=q8_0 path=%s device_bytes=%zu\n",
-               gguf_path.c_str(), device_bytes);
+               "qwen3-reranker-0.6b weights=%s path=%s device_bytes=%zu\n",
+               loaded_format_.c_str(), gguf_path.c_str(), device_bytes);
 }
 
 void Engine::Impl::LoadSafetensors(const std::string& path) {
@@ -298,6 +303,9 @@ void Engine::Impl::LoadSafetensors(const std::string& path) {
       throw std::runtime_error("tensor " + t.name + " is not BF16");
     tensors[t.name] = Info{t.begin, t.end, t.shape};
   }
+  // Every tensor above checked BF16, so the log label is the validated
+  // format, not a literal that could drift from the check.
+  loaded_format_ = "bf16";
   std::vector<char> staging;
   auto read = [&](const std::string& name,
                   const std::vector<std::uint64_t>& shape,
@@ -404,12 +412,13 @@ void Engine::Impl::LoadGguf(const std::string& path) {
     const gufo::core::GgufTensorInfo* t = reader->FindTensor(name);
     if (t == nullptr)
       throw std::runtime_error("missing tensor " + name);
-    if (t->type != gufo::core::GgmlType::kQ8_0 ||
-        !q8::IsPackedShape(t->dimensions, rows, cols) ||
-        t->size_bytes != rows * q8::PackedRowBytes(cols))
-      throw std::runtime_error(
-          "tensor " + name + " is not Q8_0 [cols, rows] with " +
-          std::to_string(rows * q8::PackedRowBytes(cols)) + " bytes");
+    std::string why;
+    if (!CheckGgufQ8Linear(*reader, name, rows, cols, &why))
+      throw std::runtime_error(why);
+    // The log label is the type the check just accepted, not a literal: a
+    // wider accepted set flows through here without leaving the line stale.
+    if (loaded_format_.empty())
+      loaded_format_ = GgmlTypeLabel(t->type);
     return static_cast<const std::uint8_t*>(t->data);
   };
   auto put_norm_f32 = [&](DevBuf<std::uint16_t>& dst, const std::string& name,
@@ -443,6 +452,7 @@ void Engine::Impl::LoadGguf(const std::string& path) {
                       KW = static_cast<std::uint64_t>(cfg.kv_heads) *
                            cfg.head_dim;
   wfmt_ = WeightFormat::kQ8;
+  loaded_format_.clear();  // q8_bytes records the checked GGML type below
   rb_h_ = q8::PackedRowBytes(H);
   rb_qw_ = q8::PackedRowBytes(QW);
   rb_i_ = q8::PackedRowBytes(I);

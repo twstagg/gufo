@@ -1,11 +1,15 @@
 #include "src/models/qwen3_reranker/config.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <gufo/ext/gguf_reader.hpp>
 #include <gufo/ext/json.hpp>
 #include <sstream>
+
+#include "src/models/qwen3_reranker/q8.hpp"
 
 namespace gufo::models::qwen3_reranker {
 namespace {
@@ -135,10 +139,60 @@ bool DescribeWeights(const std::string& dir, std::string* format,
   std::string gguf;
   if (!FindSingleGguf(dir, &gguf, err))
     return false;
+  // The quantized format is whatever the file actually holds, not a
+  // constant: the loader only serves Q8_0 today, but the description must
+  // name the file's own linear type so a requantized artifact cannot read
+  // as q8_0.
+  std::string open_err;
+  auto reader = gufo::core::GgufReader::OpenFile(gguf, &open_err);
+  if (!reader) {
+    if (err)
+      *err = "cannot open " + gguf + ": " + open_err;
+    return false;
+  }
+  const gufo::core::GgufTensorInfo* anchor =
+      reader->FindTensor("blk.0.attn_q.weight");
+  if (anchor == nullptr)
+    anchor = reader->FindTensor("token_embd.weight");
+  if (anchor == nullptr) {
+    if (err)
+      *err = "missing tensor blk.0.attn_q.weight in " + gguf;
+    return false;
+  }
   if (format)
-    *format = "q8_0";
+    *format = GgmlTypeLabel(anchor->type);
   if (artifact)
     *artifact = gguf;
+  return true;
+}
+
+std::string GgmlTypeLabel(gufo::core::GgmlType type) {
+  std::string label(gufo::core::ToString(type));
+  std::transform(
+      label.begin(), label.end(), label.begin(),
+      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return label;
+}
+
+bool CheckGgufQ8Linear(const gufo::core::GgufReader& reader,
+                       const std::string& name, std::uint64_t rows,
+                       std::uint64_t cols, std::string* err) {
+  const gufo::core::GgufTensorInfo* t = reader.FindTensor(name);
+  if (t == nullptr) {
+    if (err)
+      *err = "missing tensor " + name;
+    return false;
+  }
+  if (t->type != gufo::core::GgmlType::kQ8_0 ||
+      !q8::IsPackedShape(t->dimensions, rows, cols) ||
+      t->size_bytes != rows * q8::PackedRowBytes(cols)) {
+    if (err)
+      *err = "tensor " + name + " has type " +
+             std::string(gufo::core::ToString(t->type)) +
+             ", need Q8_0 [cols, rows] with " +
+             std::to_string(rows * q8::PackedRowBytes(cols)) + " bytes";
+    return false;
+  }
   return true;
 }
 
