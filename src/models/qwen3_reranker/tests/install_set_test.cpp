@@ -137,6 +137,11 @@ int main() {
   const auto* tokenizer = FindComponent(*q8, "tokenizer");
   Expect(tokenizer != nullptr, "the Q8 id has a tokenizer component");
   if (tokenizer != nullptr) {
+    // The catalog rule behind this test: exactly one component may fill
+    // --model. The serving files ride along under their own option and
+    // land in the same directory by entry.
+    Expect(tokenizer->member_str("option") != "--model",
+           "the tokenizer component does not fill --model");
     Expect(HasInclude(*tokenizer, "config.json") &&
                HasInclude(*tokenizer, "tokenizer.json") &&
                HasInclude(*tokenizer, "chat_template.jinja"),
