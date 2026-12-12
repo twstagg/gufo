@@ -6,25 +6,36 @@ Gufo serves it through `gufo serve rerank`.
 
 ## Files
 
+Only two checkpoints are supported, and you pick one by model id. The
+default is the official BF16 safetensors checkpoint
+(`Qwen/Qwen3-Reranker-0.6B`); the weights are used as shipped, none rounded
+or converted:
+
 ```sh
 gufo model install qwen3-reranker-0.6b
 ```
 
-The default is the official BF16 safetensors checkpoint
-(`Qwen/Qwen3-Reranker-0.6B`); the weights are used as shipped, none rounded
-or converted. The pinned Q8_0 GGUF is published by ggml-org, not Qwen
-(`ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`, revision `a02f48bb`, file `qwen3-reranker-0.6b-q8_0.gguf`) is also served:
+The opt-in quantized path is the pinned Q8_0 GGUF, published by ggml-org,
+not Qwen (`ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`, revision `a02f48bb`,
+file `qwen3-reranker-0.6b-q8_0.gguf`). Its install set holds the GGUF plus
+the tokenizer, config and chat template files, and no `model.safetensors`,
+so the loader can only take the GGUF:
 
 ```sh
-gufo model install qwen3-reranker-0.6b --component weights-q8
+gufo model install qwen3-reranker-0.6b-q8_0
+gufo serve rerank --model qwen3-reranker-0.6b-q8_0 \
+  --served-model-name qwen3-reranker-0.6b
 ```
 
-The engine detects the format by file: with `model.safetensors` present it
-serves BF16 exactly as before, otherwise it serves the GGUF. The Q8 weights
-stay packed in device memory and are decoded in-kernel, block by block, into
-the GEMM staging tile; nothing is expanded to BF16. RMSNorm weights are
-converted from the GGUF's F32 to BF16 once at load. Q8 scores are close to,
-but not at, BF16 parity: see the [quality report](../internal/models/qwen3-reranker-0.6b/QUALITY.md#q8-quantized-weights)
+`--served-model-name` keeps the public model ID at `qwen3-reranker-0.6b`:
+precision is not part of the serving contract, so downstream clients need
+no change. The engine detects the format by file: with
+`model.safetensors` present it serves BF16 exactly as before, otherwise it
+serves the GGUF. The Q8 weights stay packed in device memory and are
+decoded in-kernel, block by block, into the GEMM staging tile; nothing is
+expanded to BF16. RMSNorm weights are converted from the GGUF's F32 to BF16
+once at load. Q8 scores are close to, but not at, BF16 parity: see the
+[quality report](../internal/models/qwen3-reranker-0.6b/QUALITY.md#q8-quantized-weights)
 for the measured gate.
 
 ## Run
