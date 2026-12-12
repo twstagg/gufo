@@ -945,6 +945,54 @@ void TestProviderRegistration() {
         "a service that is not ready fails");
 }
 
+void TestLoadErrorSurfaces() {
+  // The mixed-format refusal this branch cannot produce: a directory with
+  // both weight formats is refused by the loader with a message naming both
+  // files. The service must surface that message instead of only
+  // "provider not available". The fake stands in for the loader on a
+  // machine with no factory (CPU): probe claims nothing, resolve carries
+  // the refusal, and there is no create_with_options to try.
+  const std::string mixed = "/tmp/mixed";
+  gufo::ext::Registry registry;
+  registry.AddRerankProvider(
+      {.id = "qwen3-reranker",
+       .probe = [](std::string_view) { return false; },
+       .resolve =
+           [](std::string_view root, std::string* error) {
+             if (std::string_view(root) != "/tmp/mixed") {
+               return true;
+             }
+             if (error) {
+               *error = "both model.safetensors and model.gguf exist in " +
+                        std::string(root) + "; remove model.gguf";
+             }
+             return false;
+           },
+       .create_with_options = nullptr});
+  const auto* found = gufo::ext::FindRerankProvider("qwen3-reranker");
+  Check(found && found->resolve, "fallback provider found");
+  std::string lib_error;
+  Check(!found->resolve(mixed, &lib_error) &&
+            lib_error.find("both model.safetensors and model.gguf") !=
+                std::string::npos,
+        "library names both files: " + lib_error);
+
+  RerankService service({.model_root = mixed});
+  Check(!service.ready(), "mixed dir not ready");
+  const std::string init = service.initialization_error();
+  Check(init.find("both model.safetensors and model.gguf") != std::string::npos,
+        "service names both files: " + init);
+  Check(init.find(mixed) != std::string::npos, "path kept: " + init);
+  Check(init.find("remove model.gguf") != std::string::npos,
+        "tells which to remove: " + init);
+  RerankScores scores;
+  std::string req_error;
+  Check(service.Rerank(TextInput("q"), TextInputs({"a"}), {}, &scores,
+                       &req_error) == RerankStatus::kFailed &&
+            req_error.find("both model.safetensors") != std::string::npos,
+        "request carries loader message: " + req_error);
+}
+
 }  // namespace
 
 int main() {
@@ -973,6 +1021,7 @@ int main() {
   TestMetrics();
   TestScoreText();
   TestProviderRegistration();
+  TestLoadErrorSurfaces();
   std::cout << "rerank API checks passed.\n";
   return 0;
 }

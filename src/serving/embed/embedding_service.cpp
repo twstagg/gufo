@@ -57,13 +57,41 @@ struct EmbeddingService::Impl {
       provider = ext::FindEmbeddingProvider(options.model_id);
     }
 #if defined(ENGINE_ENABLE_HIP)
+    if (!provider && !options.model_root.empty()) {
+      // Probe and Find by the served name both missed. Fall back to the
+      // default id so its artifact check can explain why, instead of
+      // dropping the loader's diagnostic behind a generic message.
+      provider = ext::FindEmbeddingProvider("embeddinggemma-2");
+    }
     if (!provider || (!provider->create && !provider->create_with_options)) {
+      std::string detail;
+      if (provider && provider->resolve) {
+        std::map<std::string, std::string> prompts;
+        if (!provider->resolve(options.model_root.string(), &prompts,
+                               &detail) &&
+            !detail.empty()) {
+          initialization_error =
+              "embedding provider not available for model: " +
+              options.model_root.string() + ": " + detail;
+          return;
+        }
+      }
       initialization_error = "embedding provider not available for model: " +
                              options.model_root.string();
       return;
     }
     if (options.validate_model && provider->probe &&
         !provider->probe(options.model_root.string())) {
+      std::string detail;
+      if (provider->resolve) {
+        std::map<std::string, std::string> prompts;
+        if (!provider->resolve(options.model_root.string(), &prompts,
+                               &detail) &&
+            !detail.empty()) {
+          initialization_error = std::string(kInvalidModel) + ": " + detail;
+          return;
+        }
+      }
       initialization_error = kInvalidModel;
       return;
     }

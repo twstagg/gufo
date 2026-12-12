@@ -34,13 +34,35 @@ struct RerankService::Impl {
     if (!options.model_root.empty()) {
       provider = ext::ProbeRerankProvider(options.model_root.string());
     }
+    if (!provider && !options.model_root.empty()) {
+      // No probe claimed the directory. Fall back to the known provider so
+      // its artifact check can explain why, instead of dropping the loader's
+      // diagnostic behind a generic provider-unavailable message.
+      provider = ext::FindRerankProvider("qwen3-reranker");
+    }
     if (!provider || !provider->create_with_options) {
+      std::string detail;
+      if (provider && provider->resolve &&
+          !provider->resolve(options.model_root.string(), &detail) &&
+          !detail.empty()) {
+        initialization_error =
+            "rerank model artifacts are incomplete: " + detail;
+        return;
+      }
       initialization_error = "rerank provider not available for model: " +
                              options.model_root.string();
       return;
     }
     if (options.validate_model && provider->probe &&
         !provider->probe(options.model_root.string())) {
+      std::string detail;
+      if (provider->resolve &&
+          !provider->resolve(options.model_root.string(), &detail) &&
+          !detail.empty()) {
+        initialization_error =
+            "rerank model artifacts are incomplete: " + detail;
+        return;
+      }
       initialization_error = kInvalidModel;
       return;
     }
