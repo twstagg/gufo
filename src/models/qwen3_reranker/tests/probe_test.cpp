@@ -7,6 +7,8 @@
 #include <fstream>
 #include <string>
 
+#include "src/models/qwen3_reranker/config.hpp"
+
 using namespace gufo::models::qwen3_reranker;
 
 namespace fs = std::filesystem;
@@ -81,6 +83,40 @@ int main() {
   const auto nt = Make(base, "no-tokenizer", kConfig, true, tmpl, false);
   Expect(!ResolveQwen3Reranker(nt.string(), &err),
          "resolve reports a missing tokenizer.json");
+  const auto gg = Make(base, "q8-gguf", kConfig, false, tmpl);
+  Write(gg / kQ8GgufFile, "x");
+  Expect(ProbeQwen3Reranker(gg.string()),
+         "a directory with the Q8 GGUF instead of model.safetensors is "
+         "claimed");
+  Expect(ResolveQwen3Reranker(gg.string(), &err), "Q8 GGUF artifacts resolve");
+  {
+    std::string format, artifact, derr;
+    Expect(DescribeWeights(gg.string(), &format, &artifact, &derr) &&
+               format == "q8_0",
+           "a gguf-only directory reports the quantized format");
+  }
+  {
+    std::string format, artifact, derr;
+    Expect(DescribeWeights(good.string(), &format, &artifact, &derr) &&
+               format == "bf16",
+           "a safetensors directory reports the bf16 default");
+  }
+  const auto mixed = Make(base, "mixed", kConfig, true, tmpl);
+  Write(mixed / kQ8GgufFile, "x");
+  {
+    std::string merr;
+    Expect(!ResolveQwen3Reranker(mixed.string(), &merr) &&
+               merr.find("model.safetensors") != std::string::npos &&
+               merr.find(kQ8GgufFile) != std::string::npos,
+           "a mixed directory fails to load naming both weight files");
+  }
+  {
+    std::string format, artifact, derr;
+    Expect(!DescribeWeights(mixed.string(), &format, &artifact, &derr) &&
+               derr.find("model.safetensors") != std::string::npos &&
+               derr.find(kQ8GgufFile) != std::string::npos,
+           "a mixed directory reports both files in the weight error");
+  }
 
   fs::remove_all(base);
   std::printf("RESULT probe_test %s\n", failures ? "FAIL" : "PASS");
