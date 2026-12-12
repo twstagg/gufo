@@ -258,6 +258,32 @@
         "mmproj-F16.gguf"
       ]
     },
+    "qwen3-embedding": {
+      "repo": "Qwen/Qwen3-Embedding-0.6B",
+      "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+      "patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.txt",
+        "*.jinja"
+      ],
+      "required": [
+        "config.json",
+        "model.safetensors",
+        "tokenizer.json",
+        "1_Pooling/config.json"
+      ]
+    },
+    "qwen3-embedding-q8": {
+      "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+      "patterns": [
+        "*.gguf"
+      ],
+      "required": [
+        "Qwen3-Embedding-0.6B-Q8_0.gguf"
+      ]
+    },
     "qwen4-35b-a3b": {
       "repo": "unsloth/Qwen4-35B-A3B-GGUF",
       "revision": "400b9113d44de8dfb8541a690aebbeaf8f597d3b",
@@ -295,6 +321,16 @@
         "model.safetensors",
         "tokenizer.json",
         "chat_template.jinja"
+      ]
+    },
+    "reranker-q8": {
+      "repo": "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
+      "revision": "a02f48bb4f057028298c21fa033da2b30d7742d5",
+      "patterns": [
+        "*.gguf"
+      ],
+      "required": [
+        "qwen3-reranker-0.6b-q8_0.gguf"
       ]
     }
   },
@@ -503,10 +539,63 @@
       "asset": "loom-qwen35-2b",
       "checkpoint_asset": "loom-qwen35-2b-gguf"
     },
+    "qwen3-embedding-0.6b": {
+      "title": "Qwen3-Embedding-0.6B",
+      "category": "embedding",
+      "own_paths_on_pr": true,
+      "asset": "qwen3-embedding",
+      "service": "embedding",
+      "ctest": {
+        "labels": [
+          "qwen3-embedding-gpu"
+        ],
+        "rules": [
+          "qwen3-embedding"
+        ],
+        "environment": {
+          "GUFO_QWEN3_EMBEDDING_MODEL": "asset"
+        }
+      }
+    },
+    "qwen3-embedding-0.6b-q8_0": {
+      "title": "Qwen3-Embedding-0.6B-Q8_0",
+      "category": "embedding",
+      "own_paths_on_pr": true,
+      "asset": "qwen3-embedding-q8",
+      "service": "embedding",
+      "ctest": {
+        "labels": [
+          "qwen3-embedding-gpu"
+        ],
+        "rules": [
+          "qwen3-embedding"
+        ],
+        "environment": {
+          "GUFO_QWEN3_EMBEDDING_MODEL": "asset"
+        }
+      }
+    },
     "qwen3-reranker-0.6b": {
       "title": "Qwen3-Reranker-0.6B",
       "category": "rerank",
       "asset": "reranker",
+      "service": "rerank",
+      "ctest": {
+        "labels": [
+          "qwen3-reranker-gpu"
+        ],
+        "rules": [
+          "rerank"
+        ],
+        "environment": {
+          "GUFO_QWEN3_RERANKER_MODEL": "asset"
+        }
+      }
+    },
+    "qwen3-reranker-0.6b-q8_0": {
+      "title": "Qwen3-Reranker-0.6B-Q8_0",
+      "category": "rerank",
+      "asset": "reranker-q8",
       "service": "rerank",
       "ctest": {
         "labels": [
@@ -951,6 +1040,19 @@
       ]
     },
     {
+      "id": "qwen3-embedding",
+      "priority": 20,
+      "paths": [
+        "src/models/qwen3_embedding/**",
+        "src/cli/serve/embedding*",
+        "tests/functional/embedding*"
+      ],
+      "owners": [
+        "qwen3-embedding-0.6b",
+        "qwen3-embedding-0.6b-q8_0"
+      ]
+    },
+    {
       "id": "rerank",
       "priority": 20,
       "paths": [
@@ -959,7 +1061,8 @@
         "tests/functional/rerank_service.py"
       ],
       "owners": [
-        "qwen3-reranker-0.6b"
+        "qwen3-reranker-0.6b",
+        "qwen3-reranker-0.6b-q8_0"
       ]
     },
     {

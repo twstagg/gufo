@@ -18,12 +18,29 @@ struct ModelConfig {
   bool tied{true};
 };
 
-// Reads <dir>/config.json. Returns false with *err when the file is absent or
-// unreadable.
+// File name of the served Q8_0 artifact inside a model directory: the pinned
+// ggml-org GGUF (see extension.json and models.lock.json). A directory holds
+// either this (quantized install set, tokenizer from the same GGUF) or the
+// official BF16 model.safetensors plus the tokenizer files; the loader
+// prefers the safetensors file when both are present.
+inline constexpr char kQ8GgufFile[] = "qwen3-reranker-0.6b-q8_0.gguf";
+
+// Reads <dir>/config.json when present, otherwise the single .gguf file in
+// <dir> (quantized install set). Returns false with *err when neither
+// carries the shape.
 bool ReadModelConfig(const std::string& dir, ModelConfig* cfg,
                      std::string* err);
 // True when the config is a shape this engine runs (today:
 // Qwen3-Reranker-0.6B).
 bool SupportedShape(const ModelConfig& cfg, std::string* why);
+
+// The single .gguf file in <dir>. False when there is not exactly one.
+// Shared with the probe: a quantized directory holds only the GGUF.
+bool FindSingleGguf(const std::string& dir, std::string* path,
+                    std::string* err);
+// Shape from GGUF metadata (qwen3.block_count, embedding_length, ...; vocab
+// from tokenizer.ggml.tokens).
+bool ReadModelConfigFromGguf(const std::string& gguf_path, ModelConfig* cfg,
+                             std::string* err);
 
 }  // namespace gufo::models::qwen3_reranker

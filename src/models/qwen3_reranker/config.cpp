@@ -1,7 +1,9 @@
 #include "src/models/qwen3_reranker/config.hpp"
 
 #include <exception>
+#include <filesystem>
 #include <fstream>
+#include <gufo/ext/gguf_reader.hpp>
 #include <gufo/ext/json.hpp>
 #include <sstream>
 
@@ -23,33 +25,100 @@ bool ReadFile(const std::string& path, std::string* out) {
 bool ReadModelConfig(const std::string& dir, ModelConfig* cfg,
                      std::string* err) {
   std::string text;
-  if (!ReadFile(dir + "/config.json", &text)) {
+  if (ReadFile(dir + "/config.json", &text)) {
+    try {
+      const json::Value v = json::parse(text);
+      auto num = [&](const char* key, double dflt) {
+        const json::Value* f = v.find(key);
+        return (f != nullptr && f->is_number()) ? f->as_double() : dflt;
+      };
+      cfg->layers = static_cast<int>(num("num_hidden_layers", 0));
+      cfg->hidden = static_cast<int>(num("hidden_size", 0));
+      cfg->heads = static_cast<int>(num("num_attention_heads", 0));
+      cfg->kv_heads = static_cast<int>(num("num_key_value_heads", 0));
+      cfg->head_dim = static_cast<int>(num("head_dim", 0));
+      cfg->inter = static_cast<int>(num("intermediate_size", 0));
+      cfg->vocab = static_cast<int>(num("vocab_size", 0));
+      cfg->eps = static_cast<float>(num("rms_norm_eps", 1e-6));
+      cfg->rope_theta = num("rope_theta", 1e6);
+      const json::Value* tie = v.find("tie_word_embeddings");
+      cfg->tied = tie != nullptr && tie->is_bool() ? tie->as_bool() : true;
+    } catch (const std::exception& e) {
+      if (err)
+        *err = std::string("config.json: ") + e.what();
+      return false;
+    }
+    return true;
+  }
+  // No config.json: a quantized directory holds exactly one .gguf file whose
+  // metadata carries the shape (single-component install set).
+  std::string gguf;
+  if (!FindSingleGguf(dir, &gguf, err))
+    return false;
+  return ReadModelConfigFromGguf(gguf, cfg, err);
+}
+
+bool FindSingleGguf(const std::string& dir, std::string* path,
+                    std::string* err) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::directory_iterator it(dir, ec);
+  if (ec) {
     if (err)
-      *err = "cannot read " + dir + "/config.json";
+      *err = "cannot list " + dir + ": " + ec.message();
     return false;
   }
-  try {
-    const json::Value v = json::parse(text);
-    auto num = [&](const char* key, double dflt) {
-      const json::Value* f = v.find(key);
-      return (f != nullptr && f->is_number()) ? f->as_double() : dflt;
-    };
-    cfg->layers = static_cast<int>(num("num_hidden_layers", 0));
-    cfg->hidden = static_cast<int>(num("hidden_size", 0));
-    cfg->heads = static_cast<int>(num("num_attention_heads", 0));
-    cfg->kv_heads = static_cast<int>(num("num_key_value_heads", 0));
-    cfg->head_dim = static_cast<int>(num("head_dim", 0));
-    cfg->inter = static_cast<int>(num("intermediate_size", 0));
-    cfg->vocab = static_cast<int>(num("vocab_size", 0));
-    cfg->eps = static_cast<float>(num("rms_norm_eps", 1e-6));
-    cfg->rope_theta = num("rope_theta", 1e6);
-    const json::Value* tie = v.find("tie_word_embeddings");
-    cfg->tied = tie != nullptr && tie->is_bool() ? tie->as_bool() : true;
-  } catch (const std::exception& e) {
+  std::vector<std::string> ggufs;
+  for (const auto& e : it) {
+    if (e.is_regular_file() && e.path().extension() == ".gguf")
+      ggufs.push_back(e.path().string());
+  }
+  if (ggufs.empty()) {
     if (err)
-      *err = std::string("config.json: ") + e.what();
+      *err = "missing config.json (or one .gguf file) in " + dir;
     return false;
   }
+  if (ggufs.size() > 1) {
+    if (err)
+      *err = "ambiguous weights in " + dir + " (keep one .gguf file)";
+    return false;
+  }
+  *path = ggufs[0];
+  return true;
+}
+
+bool ReadModelConfigFromGguf(const std::string& gguf_path, ModelConfig* cfg,
+                             std::string* err) {
+  std::string open_err;
+  auto reader = gufo::core::GgufReader::OpenFile(gguf_path, &open_err);
+  if (!reader) {
+    if (err)
+      *err = "cannot open " + gguf_path + ": " + open_err;
+    return false;
+  }
+  const auto arch = reader->GetMetadataString("general.architecture");
+  if (arch != std::optional<std::string_view>{"qwen3"}) {
+    if (err)
+      *err = gguf_path + ": not a qwen3 GGUF";
+    return false;
+  }
+  const auto u32 = [&](const char* key) {
+    return reader->GetMetadataUint32(key).value_or(0);
+  };
+  cfg->layers = static_cast<int>(u32("qwen3.block_count"));
+  cfg->hidden = static_cast<int>(u32("qwen3.embedding_length"));
+  cfg->heads = static_cast<int>(u32("qwen3.attention.head_count"));
+  cfg->kv_heads = static_cast<int>(u32("qwen3.attention.head_count_kv"));
+  cfg->head_dim = static_cast<int>(u32("qwen3.attention.key_length"));
+  cfg->inter = static_cast<int>(u32("qwen3.feed_forward_length"));
+  cfg->vocab = static_cast<int>(
+      reader->GetMetadataStringArray("tokenizer.ggml.tokens").size());
+  cfg->eps =
+      reader->GetMetadataFloat32("qwen3.attention.layer_norm_rms_epsilon")
+          .value_or(1e-6F);
+  cfg->rope_theta =
+      reader->GetMetadataFloat32("qwen3.rope.freq_base").value_or(1e6F);
+  cfg->tied = true;
   return true;
 }
 
