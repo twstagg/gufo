@@ -408,6 +408,33 @@ public:
                       const CancellationCheck& is_cancelled = {},
                       const TokenCallback& on_token = {}) = 0;
 
+  /// Fill-in-middle generation from its two constraints. The pair reaches
+  /// prompt rendering together; callers must not concatenate prefix and
+  /// suffix beforehand. The default refuses, so a backend without an infill
+  /// branch reports unsupported instead of misreading the suffix as context.
+  virtual Result infill(std::string_view prefix, std::string_view suffix,
+                        std::size_t max_tokens,
+                        const sampling::SamplingConfig& sampling,
+                        const CancellationCheck& is_cancelled = {},
+                        const TokenCallback& on_token = {},
+                        std::string_view client_id = "anonymous",
+                        const std::vector<std::string>& stop_sequences = {},
+                        bool cache_prompt = true, bool cache_persist = true,
+                        bool cache_capture = true) {
+    (void)prefix;
+    (void)suffix;
+    (void)max_tokens;
+    (void)sampling;
+    (void)is_cancelled;
+    (void)on_token;
+    (void)client_id;
+    (void)stop_sequences;
+    (void)cache_prompt;
+    (void)cache_persist;
+    (void)cache_capture;
+    throw std::invalid_argument("model does not support fill-in-middle");
+  }
+
   Result complete(std::string_view prompt, std::size_t max_tokens,
                   float temperature, const CancellationCheck& is_cancelled = {},
                   const TokenCallback& on_token = {},
@@ -452,6 +479,34 @@ public:
       bool cache_persist = true, bool cache_capture = true,
       std::span<const ext::TextLoraScale> lora = {});
 
+  /// Fill-in-middle generation with admission reserved before SSE headers.
+  /// The default refuses, as with infill().
+  virtual std::shared_ptr<GenerationRequest> start_infill(
+      std::string_view prefix, std::string_view suffix, std::size_t max_tokens,
+      const sampling::SamplingConfig& sampling,
+      const CancellationCheck& is_cancelled = {}, bool stream_output = false,
+      bool ignore_eos = false, std::string_view client_id = "anonymous",
+      const std::vector<std::string>& stop_sequences = {},
+      bool return_progress = false, bool cache_prompt = true,
+      bool cache_persist = true, bool cache_capture = true,
+      std::span<const ext::TextLoraScale> lora = {}) {
+    (void)prefix;
+    (void)suffix;
+    (void)max_tokens;
+    (void)sampling;
+    (void)is_cancelled;
+    (void)stream_output;
+    (void)ignore_eos;
+    (void)client_id;
+    (void)stop_sequences;
+    (void)return_progress;
+    (void)cache_prompt;
+    (void)cache_persist;
+    (void)cache_capture;
+    (void)lora;
+    throw std::invalid_argument("model does not support fill-in-middle");
+  }
+
   std::shared_ptr<GenerationRequest> start_chat(
       const ChatRequest& request, std::size_t max_tokens, float temperature,
       const CancellationCheck& is_cancelled = {}, bool stream_output = false) {
@@ -474,6 +529,21 @@ public:
   /// template, before tokenization. Empty when the backend cannot tell.
   [[nodiscard]] virtual std::optional<std::string> render_chat_prompt(
       const ChatRequest&) const {
+    return std::nullopt;
+  }
+
+  /// Prompt tokens an infill request would use after template rendering,
+  /// without generating. Empty when the backend cannot tell.
+  [[nodiscard]] virtual std::optional<std::size_t> count_infill_tokens(
+      std::string_view, std::string_view) const {
+    return std::nullopt;
+  }
+
+  /// The prompt text an infill request renders to through the model's
+  /// fill-in-middle template, before tokenization. Empty when the backend
+  /// cannot tell.
+  [[nodiscard]] virtual std::optional<std::string> render_infill_prompt(
+      std::string_view, std::string_view) const {
     return std::nullopt;
   }
 

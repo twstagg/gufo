@@ -161,6 +161,13 @@ pub fn decode(text: &[u8], defaults: &Defaults, host: &mut impl Host) -> Outcome
     if non_null(&body, "n").is_some_and(|n| number(n) != Some(1.0)) {
         return Err(bad_request("unsupported_n", "only n=1 is supported"));
     }
+    if non_null(&body, "suffix").is_some() {
+        return Err(bad_request(
+            "unsupported_field",
+            "request field 'suffix' is not supported on /v1/chat/completions; \
+             fill-in-middle is available on /v1/completions and /completion",
+        ));
+    }
     // Raw Completions owns the fixed-length benchmark contract.
     if non_null(&body, "ignore_eos").is_some() {
         return Err(bad_request(

@@ -88,6 +88,9 @@ class FakeBackend final : public TextGenerationBackend {
 public:
   struct Call {
     std::string prompt;
+    std::string infill_prefix;
+    std::string infill_suffix;
+    bool was_infill{false};
     gufo::server::ChatRequest chat{};
     std::size_t max_tokens = 0;
     gufo::sampling::SamplingConfig sampling;
@@ -158,6 +161,98 @@ public:
         TextGenerationBackend::start_chat(request, max_tokens, sampling,
                                           cancellation, stream),
         std::vector<PromptProgress>{}, admit.load());
+  }
+  Result infill(std::string_view prefix, std::string_view suffix,
+                std::size_t limit,
+                const gufo::sampling::SamplingConfig& sampling,
+                const CancellationCheck& cancel, const TokenCallback& token,
+                std::string_view client_id = "anonymous",
+                const std::vector<std::string>& stop_sequences = {},
+                bool cache_prompt = true, bool cache_persist = true,
+                bool cache_capture = true) override {
+    auto result =
+        complete(std::string(prefix), limit, sampling, cancel, token, client_id,
+                 stop_sequences, cache_prompt, cache_persist, cache_capture);
+    {
+      const std::lock_guard lock(mutex_);
+      last_.infill_prefix = std::string(prefix);
+      last_.infill_suffix = std::string(suffix);
+      last_.was_infill = true;
+      // The pair reaches the backend separately, never concatenated.
+      last_.prompt = std::string(prefix);
+    }
+    return result;
+  }
+  std::shared_ptr<GenerationRequest> start_infill(
+      std::string_view prefix, std::string_view suffix, std::size_t max_tokens,
+      const gufo::sampling::SamplingConfig& sampling,
+      const CancellationCheck& cancellation, bool stream, bool ignore_eos,
+      std::string_view client_id,
+      const std::vector<std::string>& stop_sequences, bool return_progress,
+      bool cache_prompt, bool cache_persist, bool cache_capture,
+      std::span<const gufo::ext::TextLoraScale> lora = {}) override {
+    if (reject_memory)
+      throw gufo::server::TextGenerationError(
+          gufo::server::TextGenerationErrorCode::kInsufficientMemory,
+          "prompt exceeds host headroom", 4096, 512);
+    last_ignore_eos = ignore_eos;
+    (void)lora;
+    (void)return_progress;
+    struct DeferredInfill final : public GenerationRequest {
+      DeferredInfill(FakeBackend* backend, std::string prefix,
+                     std::string suffix, std::size_t max_tokens,
+                     gufo::sampling::SamplingConfig sampling,
+                     CancellationCheck cancellation, std::string client_id,
+                     std::vector<std::string> stop_sequences, bool cache_prompt,
+                     bool cache_persist, bool cache_capture, bool stream)
+          : backend_(backend),
+            prefix_(std::move(prefix)),
+            suffix_(std::move(suffix)),
+            max_tokens_(max_tokens),
+            sampling_(sampling),
+            cancellation_(std::move(cancellation)),
+            client_id_(std::move(client_id)),
+            stop_sequences_(std::move(stop_sequences)),
+            cache_prompt_(cache_prompt),
+            cache_persist_(cache_persist),
+            cache_capture_(cache_capture),
+            stream_(stream) {}
+      Result Wait(const TokenCallback& on_token, const ProgressCallback&,
+                  const StartCallback& on_start) override {
+        if (waited_.exchange(true))
+          throw std::logic_error("generation request was already consumed");
+        if (on_start && !on_start()) {
+          Result cancelled;
+          cancelled.cancelled = true;
+          return cancelled;
+        }
+        (void)stream_;
+        return backend_->infill(prefix_, suffix_, max_tokens_, sampling_,
+                                cancellation_, on_token, client_id_,
+                                stop_sequences_, cache_prompt_, cache_persist_,
+                                cache_capture_);
+      }
+      void Cancel() noexcept override {}
+      FakeBackend* backend_;
+      std::string prefix_;
+      std::string suffix_;
+      std::size_t max_tokens_;
+      gufo::sampling::SamplingConfig sampling_;
+      CancellationCheck cancellation_;
+      std::string client_id_;
+      std::vector<std::string> stop_sequences_;
+      bool cache_prompt_;
+      bool cache_persist_;
+      bool cache_capture_;
+      bool stream_;
+      std::atomic<bool> waited_{false};
+    };
+    auto inner = std::make_shared<DeferredInfill>(
+        this, std::string(prefix), std::string(suffix), max_tokens, sampling,
+        cancellation, std::string(client_id), stop_sequences, cache_prompt,
+        cache_persist, cache_capture, stream);
+    return std::make_shared<ProgressRequest>(std::move(inner), progress,
+                                             admit.load());
   }
   SamplingDefaults sampling_defaults() const override { return defaults; }
   SamplingDefaults defaults;

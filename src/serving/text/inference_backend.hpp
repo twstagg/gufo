@@ -150,6 +150,17 @@ public:
               const CancellationCheck& is_cancelled = {},
               const TokenCallback& on_token = {}) override;
 
+  /// Fill-in-middle generation from prefix and suffix constraints.
+  Result infill(std::string_view prefix, std::string_view suffix,
+                std::size_t max_tokens,
+                const sampling::SamplingConfig& sampling,
+                const CancellationCheck& is_cancelled = {},
+                const TokenCallback& on_token = {},
+                std::string_view client_id = "anonymous",
+                const std::vector<std::string>& stop_sequences = {},
+                bool cache_prompt = true, bool cache_persist = true,
+                bool cache_capture = true) override;
+
   std::shared_ptr<GenerationRequest> start_chat(
       const ChatRequest& request, std::size_t max_tokens,
       const sampling::SamplingConfig& sampling,
@@ -158,6 +169,16 @@ public:
 
   std::shared_ptr<GenerationRequest> start_complete(
       std::string_view prompt, std::size_t max_tokens,
+      const sampling::SamplingConfig& sampling,
+      const CancellationCheck& is_cancelled = {}, bool stream_output = false,
+      bool ignore_eos = false, std::string_view client_id = "anonymous",
+      const std::vector<std::string>& stop_sequences = {},
+      bool return_progress = false, bool cache_prompt = true,
+      bool cache_persist = true, bool cache_capture = true,
+      std::span<const ext::TextLoraScale> lora = {}) override;
+
+  std::shared_ptr<GenerationRequest> start_infill(
+      std::string_view prefix, std::string_view suffix, std::size_t max_tokens,
       const sampling::SamplingConfig& sampling,
       const CancellationCheck& is_cancelled = {}, bool stream_output = false,
       bool ignore_eos = false, std::string_view client_id = "anonymous",
@@ -180,6 +201,15 @@ public:
   /// Prompt text of a chat request as generation would render it.
   [[nodiscard]] std::optional<std::string> render_chat_prompt(
       const ChatRequest& request) const override;
+
+  /// Prompt tokens an infill request would use after template rendering.
+  [[nodiscard]] std::optional<std::size_t> count_infill_tokens(
+      std::string_view prefix, std::string_view suffix) const override;
+
+  /// Prompt text an infill request renders to through the fill-in-middle
+  /// template, before tokenization.
+  [[nodiscard]] std::optional<std::string> render_infill_prompt(
+      std::string_view prefix, std::string_view suffix) const override;
 
   /// Token ids of raw text, as complete() tokenizes a prompt.
   [[nodiscard]] std::optional<std::vector<std::uint32_t>> tokenize(

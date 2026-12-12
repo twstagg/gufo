@@ -594,6 +594,32 @@ InferenceBackend::Result InferenceBackend::complete(
       cache_persist, false, cache_capture, std::move(selection));
 }
 
+InferenceBackend::Result InferenceBackend::infill(
+    std::string_view prefix, std::string_view suffix, std::size_t max_tokens,
+    const sampling::SamplingConfig& sampling_config,
+    const CancellationCheck& is_cancelled, const TokenCallback& on_token,
+    std::string_view client_id, const std::vector<std::string>& stop_sequences,
+    bool cache_prompt, bool cache_persist, bool cache_capture) {
+  const auto request_start = Clock::now();
+  const auto state = impl_->Snapshot();
+  if (state == nullptr) {
+    return {};
+  }
+  auto selection = state->Admit({});
+  auto prompt = state->scheduler->runner().PrepareInfillPrompt(prefix, suffix);
+  if (!prompt.has_value() || prompt->tokens.empty()) {
+    throw std::invalid_argument(
+        "model does not support fill-in-middle: runner refused the infill "
+        "prompt");
+  }
+  return impl_->GenerateScheduled(
+      state, std::move(prompt->tokens), request_start, max_tokens,
+      sampling_config, is_cancelled, on_token, std::string(client_id),
+      std::move(prompt->context), cache_prompt, prompt->cache_prefix_tokens,
+      stop_sequences, InitialOutputState::kContent, cache_persist, false,
+      cache_capture, std::move(selection), prompt->shared_prefix_tokens);
+}
+
 InferenceBackend::Result InferenceBackend::chat(
     const ChatRequest& request, std::size_t max_tokens,
     const sampling::SamplingConfig& sampling_config,
@@ -667,6 +693,52 @@ InferenceBackend::start_complete(
           .cache_persist = cache_persist,
           .cache_capture = cache_capture,
           .cache_prefix_tokens = 0,
+          .stop_at_eos = !ignore_eos,
+          .stop_sequences = stop_sequences,
+          .return_progress = return_progress,
+          .initial_output_state = {},
+      });
+  return std::make_shared<Impl::ScheduledGenerationRequest>(
+      state, std::move(scheduled_request));
+}
+
+std::shared_ptr<InferenceBackend::GenerationRequest>
+InferenceBackend::start_infill(
+    std::string_view prefix, std::string_view suffix, std::size_t max_tokens,
+    const sampling::SamplingConfig& sampling_config,
+    const CancellationCheck& is_cancelled, bool stream_output, bool ignore_eos,
+    std::string_view client_id, const std::vector<std::string>& stop_sequences,
+    bool return_progress, bool cache_prompt, bool cache_persist,
+    bool cache_capture, std::span<const ext::TextLoraScale> lora) {
+  const auto request_start = Clock::now();
+  const auto state = impl_->Snapshot();
+  if (state == nullptr) {
+    return TextGenerationBackend::start_infill(
+        prefix, suffix, max_tokens, sampling_config, is_cancelled,
+        stream_output, ignore_eos, client_id, stop_sequences, return_progress,
+        cache_prompt, cache_persist, cache_capture, lora);
+  }
+  auto selection = state->Admit(lora);
+  auto prompt = state->scheduler->runner().PrepareInfillPrompt(prefix, suffix);
+  if (!prompt.has_value() || prompt->tokens.empty()) {
+    throw std::invalid_argument(
+        "model does not support fill-in-middle: runner refused the infill "
+        "prompt");
+  }
+  auto scheduled_request = state->scheduler->Submit(
+      std::move(prompt->tokens), max_tokens, sampling_config, is_cancelled,
+      stream_output,
+      TextRequestMetadata{
+          .client_id = client_id.empty() ? "anonymous" : std::string(client_id),
+          .deadline = std::nullopt,
+          .request_start = request_start,
+          .prompt_context = std::move(prompt->context),
+          .lora = std::move(selection),
+          .cache_prompt = cache_prompt,
+          .cache_persist = cache_persist,
+          .cache_capture = cache_capture,
+          .cache_prefix_tokens = prompt->cache_prefix_tokens,
+          .shared_prefix_tokens = prompt->shared_prefix_tokens,
           .stop_at_eos = !ignore_eos,
           .stop_sequences = stop_sequences,
           .return_progress = return_progress,
@@ -789,6 +861,24 @@ std::optional<std::string> InferenceBackend::render_chat_prompt(
       ConstrainChatRequest(request, state->scheduler->runner(), &sampling);
   const auto& effective_request = constrained ? *constrained : request;
   return state->scheduler->runner().RenderPrompt(effective_request);
+}
+
+std::optional<std::size_t> InferenceBackend::count_infill_tokens(
+    std::string_view prefix, std::string_view suffix) const {
+  const auto state = impl_->Snapshot();
+  if (state == nullptr) {
+    return std::nullopt;
+  }
+  return state->scheduler->runner().CountInfillPromptTokens(prefix, suffix);
+}
+
+std::optional<std::string> InferenceBackend::render_infill_prompt(
+    std::string_view prefix, std::string_view suffix) const {
+  const auto state = impl_->Snapshot();
+  if (state == nullptr) {
+    return std::nullopt;
+  }
+  return state->scheduler->runner().RenderInfillPrompt(prefix, suffix);
 }
 
 std::optional<std::vector<std::uint32_t>> InferenceBackend::tokenize(

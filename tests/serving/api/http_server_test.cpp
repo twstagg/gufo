@@ -4231,6 +4231,69 @@ void TestRawCompletionPromptProgress() {
                400);
 }
 
+void TestInfillRequestShape() {
+  RunningServer server;
+  // A suffix is accepted on the completions surface, and the pair reaches
+  // the backend separately rather than concatenated at the caller.
+  for (const auto* path : {"/v1/completions", "/completion"}) {
+    const auto response = server.Post(
+        path, R"({"prompt":"def foo():","suffix":"\n    return 42"})");
+    ExpectStatus(response, 200);
+    const auto last = server.backend->LastCall();
+    assert(last.was_infill);
+    assert(last.infill_prefix == "def foo():");
+    assert(last.infill_suffix == "\n    return 42");
+    assert(last.prompt == "def foo():");
+    assert(last.prompt.find("return 42") == std::string::npos);
+  }
+  // A null suffix is plain completion.
+  ExpectStatus(
+      server.Post("/v1/completions", R"({"prompt":"hello","suffix":null})"),
+      200);
+  assert(!server.backend->LastCall().was_infill);
+  // The suffix must be a string when present.
+  {
+    const auto before = server.backend->calls.load();
+    ExpectStatus(
+        server.Post("/v1/completions", R"({"prompt":"hello","suffix":42})"),
+        400);
+    ExpectStatus(
+        server.Post("/completion", R"({"prompt":"hello","suffix":42})"), 400);
+    assert(server.backend->calls == before);
+  }
+  // An empty prefix with a suffix is infill with an empty prefix.
+  {
+    const auto response =
+        server.Post("/v1/completions", R"({"prompt":"","suffix":"return 42"})");
+    ExpectStatus(response, 200);
+    const auto last = server.backend->LastCall();
+    assert(last.was_infill);
+    assert(last.infill_prefix.empty());
+    assert(last.infill_suffix == "return 42");
+  }
+  ExpectStatus(server.Post("/v1/completions", R"({"prompt":"","suffix":""})"),
+               400);
+  // Routes where infill cannot apply refuse the field naming it and the
+  // route, rather than a generic parse error.
+  const auto before = server.backend->calls.load();
+  for (
+      const auto& [path, body] : {
+          std::pair{
+              "/v1/chat/completions",
+              R"({"model":"test","messages":[{"role":"user","content":"hi"}],"suffix":"tail"})"},
+          std::pair{"/v1/responses", R"({"input":"hi","suffix":"tail"})"},
+          std::pair{
+              "/v1/messages",
+              R"({"messages":[{"role":"user","content":"hi"}],"suffix":"tail"})"},
+      }) {
+    const auto rejected = server.Post(path, body);
+    ExpectStatus(rejected, 400);
+    assert(rejected.find("'suffix'") != std::string::npos);
+    assert(rejected.find(path) != std::string::npos);
+  }
+  assert(server.backend->calls == before);
+}
+
 // A server with only an embedding service and no text backend answers
 // /v1/embeddings, lists the model, and reports readiness.
 std::shared_ptr<gufo::server::EmbeddingService> MakeEmbeddingService(
@@ -4824,6 +4887,7 @@ int main() {
   TestRawCompletionLogprobs();
   TestResponsesLogprobsOptions();
   TestRawCompletionPromptProgress();
+  TestInfillRequestShape();
   TestRawCompletionCachePrompt();
   TestRawCompletionCachePersist();
   TestCachePersistEcho();

@@ -378,6 +378,9 @@ struct CompatibilityAllowances {
   bool output_config{false};
   /// Messages tools and tool_choice; Responses uses response_controls.
   bool tools{false};
+  /// Fill-in-middle suffix on the completions surface. Other endpoints
+  /// refuse it with a route-specific message.
+  bool suffix{false};
 };
 
 // The served name a validated request selected; responses echo it. A request
@@ -396,7 +399,8 @@ std::optional<HttpResponse> ReadCompatibilityOptions(
     const json::Value& body, TextGenerationBackend& backend,
     std::string_view token_field, std::size_t* max_tokens,
     sampling::SamplingConfig* sampling_config, std::optional<bool> thinking,
-    const CompatibilityAllowances& allowances = {}) {
+    const CompatibilityAllowances& allowances = {},
+    std::string_view endpoint_path = {}) {
   if (!body.is_object())
     return InvalidCompatibilityRequest("request body must be an object");
   if (const auto* model = body.find("model"); model != nullptr) {
@@ -430,13 +434,25 @@ std::optional<HttpResponse> ReadCompatibilityOptions(
       return InvalidCompatibilityRequest("only '" + field + "=1' is supported");
     }
   }
+  if (const auto* suffix_value = body.find("suffix");
+      suffix_value != nullptr && !suffix_value->is_null() &&
+      !allowances.suffix) {
+    if (!endpoint_path.empty()) {
+      return InvalidCompatibilityRequest(
+          "request field 'suffix' is not supported on " +
+          std::string(endpoint_path) +
+          "; fill-in-middle is available on /v1/completions and "
+          "/completion");
+    }
+    return InvalidCompatibilityRequest(
+        "request field 'suffix' is not supported on this endpoint");
+  }
   for (const std::string field : {"stream_options",
                                   "ignore_eos",
                                   "stop",
                                   "stop_sequences",
                                   "logprobs",
                                   "top_logprobs",
-                                  "suffix",
                                   "tools",
                                   "tool_choice",
                                   "parallel_tool_calls",
@@ -673,13 +689,13 @@ HttpResponse OpenAiCompletions(const HttpRequest& req,
   if (auto error = ReadCompatibilityOptions(body, b, "max_tokens", &max_tokens,
                                             &sampling_config,
                                             b.reasoning_defaults().enabled,
-                                            {
-                                                .stop_field = "stop",
-                                                .stream = true,
-                                                .stream_options = true,
-                                                .ignore_eos = true,
-                                                .logprobs = true,
-                                            })) {
+                                            {.stop_field = "stop",
+                                             .stream = true,
+                                             .stream_options = true,
+                                             .ignore_eos = true,
+                                             .logprobs = true,
+                                             .suffix = true},
+                                            "/v1/completions")) {
     return std::move(*error);
   }
   if (const auto error = ParseLogprobs(body, false, &sampling_config))
@@ -742,7 +758,16 @@ HttpResponse OpenAiCompletions(const HttpRequest& req,
     return InvalidCompatibilityRequest("'prompt' must be a single string");
   }
   const std::string prompt = input->str();
-  if (prompt.empty()) {
+  std::string suffix;
+  if (const auto* value = body.find("suffix")) {
+    if (value->is_null()) {
+    } else if (!value->is_string()) {
+      return InvalidCompatibilityRequest("'suffix' must be a string");
+    } else {
+      suffix = value->str();
+    }
+  }
+  if (prompt.empty() && suffix.empty()) {
     return Err(400, "Bad Request", "'prompt' is required",
                "invalid_request_error", "missing_prompt");
   }
@@ -753,10 +778,16 @@ HttpResponse OpenAiCompletions(const HttpRequest& req,
                                 b.request_capabilities().lora_count, &lora))
       return std::move(*error);
   }
-  auto generation = b.start_complete(
-      prompt, max_tokens, sampling_config, req.is_cancelled, stream, ignore_eos,
-      req.client_id, stop_sequences, return_progress, cache_prompt,
-      cache_persist, cache_capture, lora);
+  auto generation =
+      suffix.empty()
+          ? b.start_complete(prompt, max_tokens, sampling_config,
+                             req.is_cancelled, stream, ignore_eos,
+                             req.client_id, stop_sequences, return_progress,
+                             cache_prompt, cache_persist, cache_capture, lora)
+          : b.start_infill(prompt, suffix, max_tokens, sampling_config,
+                           req.is_cancelled, stream, ignore_eos, req.client_id,
+                           stop_sequences, return_progress, cache_prompt,
+                           cache_persist, cache_capture, lora);
   const std::string id = "cmpl-" + RandomId();
   const long long created = Now();
   const std::string model = RequestedModel(body, b);
@@ -938,22 +969,24 @@ HttpResponse OpenAiCompletions(const HttpRequest& req,
 // at the point each API checks it.
 std::optional<HttpResponse> DecodeCompatibilityChat(
     ChatApi api, const HttpRequest& req, TextGenerationBackend& b,
-    DecodedChatRequest* decoded) {
+    DecodedChatRequest* decoded, std::string_view endpoint_path = {}) {
   auto environment = ChatEnvironment(b);
   environment.compatibility =
-      [&b](ChatApi api, const json::Value& body, std::optional<bool> thinking,
-           std::size_t* max_tokens, sampling::SamplingConfig* sampling) {
+      [&b, endpoint_path](ChatApi api, const json::Value& body,
+                          std::optional<bool> thinking, std::size_t* max_tokens,
+                          sampling::SamplingConfig* sampling) {
         if (api == ChatApi::kResponses)
           return ReadCompatibilityOptions(
               body, b, "max_output_tokens", max_tokens, sampling, thinking,
-              {.stream = true, .response_controls = true});
+              {.stream = true, .response_controls = true}, endpoint_path);
         return ReadCompatibilityOptions(body, b, "max_tokens", max_tokens,
                                         sampling, thinking,
                                         {.stop_field = "stop_sequences",
                                          .stream = true,
                                          .thinking = true,
                                          .output_config = true,
-                                         .tools = true});
+                                         .tools = true},
+                                        endpoint_path);
       };
   if (auto error = DecodeChatRequest(api, req.body, environment, decoded))
     return error;
@@ -963,8 +996,8 @@ std::optional<HttpResponse> DecodeCompatibilityChat(
 HttpResponse OpenAiResponses(const HttpRequest& req,
                              TextGenerationBackend& b) try {
   DecodedChatRequest decoded;
-  if (auto error =
-          DecodeCompatibilityChat(ChatApi::kResponses, req, b, &decoded))
+  if (auto error = DecodeCompatibilityChat(ChatApi::kResponses, req, b,
+                                           &decoded, "/v1/responses"))
     return std::move(*error);
   decoded.chat.client_id = req.client_id;
   return CreateOpenAiResponse(
@@ -981,8 +1014,8 @@ HttpResponse OpenAiResponses(const HttpRequest& req,
 HttpResponse OpenAiResponsesInputTokens(const HttpRequest& req,
                                         TextGenerationBackend& b) try {
   DecodedChatRequest decoded;
-  if (auto error =
-          DecodeCompatibilityChat(ChatApi::kResponses, req, b, &decoded))
+  if (auto error = DecodeCompatibilityChat(
+          ChatApi::kResponses, req, b, &decoded, "/v1/responses/input_tokens"))
     return std::move(*error);
   decoded.chat.client_id = req.client_id;
   return CountOpenAiInputTokens(decoded.chat, b);
@@ -997,8 +1030,8 @@ HttpResponse OpenAiResponsesInputTokens(const HttpRequest& req,
 HttpResponse AnthropicMessages(const HttpRequest& req,
                                TextGenerationBackend& b) try {
   DecodedChatRequest decoded;
-  if (auto error =
-          DecodeCompatibilityChat(ChatApi::kMessages, req, b, &decoded))
+  if (auto error = DecodeCompatibilityChat(ChatApi::kMessages, req, b, &decoded,
+                                           "/v1/messages"))
     return std::move(*error);
   decoded.chat.client_id = req.client_id;
   return CreateAnthropicMessage(
@@ -1024,8 +1057,8 @@ HttpResponse AnthropicMessages(const HttpRequest& req,
 HttpResponse AnthropicCountTokens(const HttpRequest& req,
                                   TextGenerationBackend& b) try {
   DecodedChatRequest decoded;
-  if (auto error =
-          DecodeCompatibilityChat(ChatApi::kMessages, req, b, &decoded))
+  if (auto error = DecodeCompatibilityChat(ChatApi::kMessages, req, b, &decoded,
+                                           "/v1/messages/count_tokens"))
     return std::move(*error);
   if (decoded.stream)
     return InvalidCompatibilityRequest("'stream' must be false");
@@ -1097,15 +1130,28 @@ HttpResponse LlamaCompletion(const HttpRequest& req,
   sampling::SamplingConfig sampling_config;
   if (auto error = ReadCompatibilityOptions(
           body, b, "n_predict", &max_tokens, &sampling_config,
-          b.reasoning_defaults().enabled, {.stop_field = "stop"})) {
+          b.reasoning_defaults().enabled,
+          {.stop_field = "stop", .suffix = true}, "/completion")) {
     return std::move(*error);
   }
 
   const auto* input = body.find("prompt");
-  if (input == nullptr || !input->is_string() || input->str().empty()) {
+  if (input == nullptr || !input->is_string()) {
     return InvalidCompatibilityRequest("'prompt' must be a nonempty string");
   }
   const std::string prompt = input->str();
+  std::string suffix;
+  if (const auto* value = body.find("suffix")) {
+    if (value->is_null()) {
+    } else if (!value->is_string()) {
+      return InvalidCompatibilityRequest("'suffix' must be a string");
+    } else {
+      suffix = value->str();
+    }
+  }
+  if (prompt.empty() && suffix.empty()) {
+    return InvalidCompatibilityRequest("'prompt' must be a nonempty string");
+  }
   std::vector<std::string> stop_sequences;
   if (const auto error = ParseStopSequences(
           body.find("stop"), StopSequenceFormat::kOpenAi, &stop_sequences))
@@ -1138,15 +1184,26 @@ HttpResponse LlamaCompletion(const HttpRequest& req,
                                 b.request_capabilities().lora_count, &lora))
       return std::move(*error);
   const auto res =
-      lora.empty()
-          ? b.complete(prompt, max_tokens, sampling_config, req.is_cancelled,
-                       {}, req.client_id, stop_sequences, cache_prompt,
-                       cache_persist, cache_capture)
-          : b.start_complete(prompt, max_tokens, sampling_config,
-                             req.is_cancelled, false, false, req.client_id,
-                             stop_sequences, false, cache_prompt, cache_persist,
-                             cache_capture, lora)
-                ->Wait();
+      suffix.empty()
+          ? (lora.empty()
+                 ? b.complete(prompt, max_tokens, sampling_config,
+                              req.is_cancelled, {}, req.client_id,
+                              stop_sequences, cache_prompt, cache_persist,
+                              cache_capture)
+                 : b.start_complete(
+                        prompt, max_tokens, sampling_config, req.is_cancelled,
+                        false, false, req.client_id, stop_sequences, false,
+                        cache_prompt, cache_persist, cache_capture, lora)
+                       ->Wait())
+          : (lora.empty()
+                 ? b.infill(prompt, suffix, max_tokens, sampling_config,
+                            req.is_cancelled, {}, req.client_id, stop_sequences,
+                            cache_prompt, cache_persist, cache_capture)
+                 : b.start_infill(prompt, suffix, max_tokens, sampling_config,
+                                  req.is_cancelled, false, false, req.client_id,
+                                  stop_sequences, false, cache_prompt,
+                                  cache_persist, cache_capture, lora)
+                       ->Wait());
 
   json::Value resp = json::Value::object();
   resp["content"] = core::Utf8Decoder{}.Push(res.text, true);
